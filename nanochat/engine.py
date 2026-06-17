@@ -40,8 +40,25 @@ def eval_with_timeout(formula, max_time=3):
                 return eval(formula, {"__builtins__": {}}, {})
     except Exception as e:
         signal.alarm(0)
-        # print(f"Warning: Failed to eval {formula}, exception: {e}") # it's ok ignore wrong calculator usage
         return None
+
+def _is_safe_ast(expr):
+    """Validate that an expression's AST contains only safe node types."""
+    import ast
+    try:
+        tree = ast.parse(expr, mode='eval')
+    except SyntaxError:
+        return False
+    safe_nodes = (
+        ast.Expression, ast.BinOp, ast.UnaryOp, ast.Constant,
+        ast.Add, ast.Sub, ast.Mult, ast.Div, ast.FloorDiv, ast.Mod,
+        ast.USub, ast.UAdd,
+        ast.Call, ast.Attribute, ast.Name, ast.Str, ast.Num,
+    )
+    for node in ast.walk(tree):
+        if not isinstance(node, safe_nodes):
+            return False
+    return True
 
 def use_calculator(expr):
     """
@@ -51,9 +68,15 @@ def use_calculator(expr):
     # Remove commas from numbers
     expr = expr.replace(",", "")
 
+    # Reject anything with dunder access to block attribute introspection attacks
+    if '__' in expr:
+        return None
+
     # Check if it's a pure math expression (old behavior)
     if all([x in "0123456789*+-/.() " for x in expr]):
         if "**" in expr:  # disallow power operator
+            return None
+        if not _is_safe_ast(expr):
             return None
         return eval_with_timeout(expr)
 
@@ -64,15 +87,21 @@ def use_calculator(expr):
         return None
 
     # Disallow dangerous patterns
-    dangerous_patterns = ['__', 'import', 'exec', 'eval', 'compile', 'open', 'file',
+    dangerous_patterns = ['import', 'exec', 'eval', 'compile', 'open', 'file',
                          'input', 'raw_input', 'globals', 'locals', 'vars', 'dir',
-                         'getattr', 'setattr', 'delattr', 'hasattr']
+                         'getattr', 'setattr', 'delattr', 'hasattr', 'type',
+                         'classmethod', 'staticmethod', 'property', 'super',
+                         'breakpoint', 'memoryview', 'bytearray']
     expr_lower = expr.lower()
     if any(pattern in expr_lower for pattern in dangerous_patterns):
         return None
 
     # Only allow .count() method for now (can expand later)
     if '.count(' not in expr:
+        return None
+
+    # Validate AST before eval
+    if not _is_safe_ast(expr):
         return None
 
     # Evaluate with timeout
