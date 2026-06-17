@@ -5,6 +5,7 @@ Common utilities for nanochat.
 import os
 import re
 import logging
+import urllib.error
 import urllib.request
 import torch
 import torch.distributed as dist
@@ -100,8 +101,11 @@ def download_file_with_lock(url, filename, postprocess_fn=None):
 
         # Download the content as bytes
         print(f"Downloading {url}...")
-        with urllib.request.urlopen(url) as response:
-            content = response.read() # bytes
+        try:
+            with urllib.request.urlopen(url) as response:
+                content = response.read() # bytes
+        except (urllib.error.URLError, OSError) as e:
+            raise RuntimeError(f"Failed to download {url}: {e}") from e
 
         # Write to local file
         with open(file_path, 'wb') as f:
