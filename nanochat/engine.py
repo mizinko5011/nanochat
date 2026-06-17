@@ -11,6 +11,7 @@ Notes:
 The whole thing is made as efficient as possible.
 """
 
+import logging
 import torch
 import torch.nn.functional as F
 import signal
@@ -40,7 +41,7 @@ def eval_with_timeout(formula, max_time=3):
                 return eval(formula, {"__builtins__": {}}, {})
     except Exception as e:
         signal.alarm(0)
-        # print(f"Warning: Failed to eval {formula}, exception: {e}") # it's ok ignore wrong calculator usage
+        logging.getLogger(__name__).debug("Calculator eval failed for %r: %s", formula, e)
         return None
 
 def use_calculator(expr):
