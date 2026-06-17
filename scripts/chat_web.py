@@ -186,7 +186,7 @@ def validate_chat_request(request: ChatRequest):
         if message.role not in ["user", "assistant"]:
             raise HTTPException(
                 status_code=400,
-                detail=f"Message {i} has invalid role. Must be 'user', 'assistant', or 'system'"
+                detail=f"Message {i} has invalid role. Must be 'user' or 'assistant'"
             )
 
     # Validate temperature
@@ -227,9 +227,9 @@ app = FastAPI(lifespan=lifespan)
 app.add_middleware(
     CORSMiddleware,
     allow_origins=["*"],
-    allow_credentials=True,
-    allow_methods=["*"],
-    allow_headers=["*"],
+    allow_credentials=False,
+    allow_methods=["GET", "POST"],
+    allow_headers=["Content-Type"],
 )
 
 @app.get("/")
@@ -309,10 +309,11 @@ async def chat_completions(request: ChatRequest):
     # Basic validation to prevent abuse
     validate_chat_request(request)
 
-    # Log incoming conversation to console
+    # Log conversation metadata (avoid logging full user content for privacy)
     logger.info("="*20)
     for i, message in enumerate(request.messages):
-        logger.info(f"[{message.role.upper()}]: {message.content}")
+        truncated = message.content[:80] + "..." if len(message.content) > 80 else message.content
+        logger.info(f"[{message.role.upper()}]: {truncated}")
     logger.info("-"*20)
 
     # Acquire a worker from the pool (will wait if all are busy)
