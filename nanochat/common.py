@@ -147,6 +147,12 @@ def is_ddp_initialized() -> bool:
     """
     return dist.is_available() and dist.is_initialized()
 
+def ddp_reduce_sum(value, device):
+    """Reduce a scalar value across all DDP ranks via SUM. Returns the reduced int."""
+    t = torch.tensor([value], dtype=torch.long, device=device)
+    dist.all_reduce(t, op=dist.ReduceOp.SUM)
+    return t.item()
+
 def get_dist_info():
     if is_ddp_requested():
         # We rely on torchrun's env to decide if we SHOULD init.
@@ -220,6 +226,36 @@ class DummyWandb:
         pass
     def finish(self):
         pass
+
+def compute_grad_accum(total_batch_size, device_batch_size, max_seq_len, ddp_world_size):
+    """Compute gradient accumulation steps and log batch configuration."""
+    tokens_per_fwdbwd = device_batch_size * max_seq_len
+    world_tokens_per_fwdbwd = tokens_per_fwdbwd * ddp_world_size
+    assert total_batch_size % world_tokens_per_fwdbwd == 0
+    grad_accum_steps = total_batch_size // world_tokens_per_fwdbwd
+    print0(f"Tokens / micro-batch / rank: {device_batch_size} x {max_seq_len} = {tokens_per_fwdbwd:,}")
+    print0(f"Tokens / micro-batch: {world_tokens_per_fwdbwd:,}")
+    print0(f"Total batch size {total_batch_size:,} => gradient accumulation steps: {grad_accum_steps}")
+    return grad_accum_steps
+
+def scale_optimizer_lr(optimizer, lr_frac):
+    """Scale all param group LRs by lr_frac and store as initial_lr."""
+    for group in optimizer.param_groups:
+        group["lr"] = group["lr"] * lr_frac
+        group["initial_lr"] = group["lr"]
+
+def init_grad_scaler(compute_dtype):
+    """Create a GradScaler for fp16 training, or None for bf16/fp32."""
+    scaler = torch.amp.GradScaler() if compute_dtype == torch.float16 else None
+    if scaler is not None:
+        print0("GradScaler enabled for fp16 training")
+    return scaler
+
+def init_wandb(run_name, project, user_config, master_process):
+    """Initialize wandb or return a DummyWandb if logging is disabled."""
+    import wandb
+    use_dummy = run_name == "dummy" or not master_process
+    return DummyWandb() if use_dummy else wandb.init(project=project, name=run_name, config=user_config)
 
 # hardcoded BF16 peak flops for various GPUs
 # inspired by torchtitan: https://github.com/pytorch/torchtitan/blob/main/torchtitan/tools/utils.py
